@@ -1,0 +1,541 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Cémantix Simple</title>
+    <!-- Chargement de Tailwind CSS pour la structure de base -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Chargement de la police Inter -->
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;800&display=swap" rel="stylesheet">
+    <style>
+        /* Styles CSS minimalistes */
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #121212; /* Noir très sombre */
+            color: #e0e0e0; /* Texte gris clair */
+        }
+        .container {
+            width: 100%;
+            max-width: 500px;
+            padding: 1.5rem;
+            background-color: #1f1f1f; /* Gris foncé pour le conteneur */
+            border-radius: 8px;
+        }
+        #guess-input {
+            background-color: #2c2c2c;
+            border: 1px solid #444;
+            transition: border-color 0.2s;
+        }
+        #guess-input:focus {
+            border-color: #4f46e5; /* Accent indigo pour le focus */
+        }
+        /* Style des éléments de l'historique */
+        .history-item {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            padding: 10px 15px;
+            background-color: #2c2c2c;
+            border-radius: 4px;
+            margin-bottom: 8px;
+            border-left: 5px solid #4f46e5; /* Indicateur subtil */
+        }
+        .score-value {
+            font-size: 2rem;
+            font-weight: 800;
+            color: #fcd34d; /* Jaune doux pour le score */
+        }
+        .rank-text {
+            color: #999;
+            font-weight: 600;
+        }
+    </style>
+</head>
+<body class="p-4 sm:p-8 flex flex-col items-center min-h-screen">
+
+    <!-- Zone de Jeu -->
+    <main id="game-container" class="container">
+        
+        <!-- En-tête -->
+        <header class="mb-6">
+            <h1 class="text-3xl font-extrabold text-center text-white pb-3">Cémantix Simple</h1>
+            <p class="text-center text-gray-400 text-sm">Tapez un mot, vérifiez sa proximité (0-1000).</p>
+        </header>
+
+        <!-- Input du mot actuel -->
+        <div class="mb-6 flex flex-col items-center">
+            <label for="guess-input" class="text-gray-300 text-sm mb-3">Tentative n° <span id="attempts-count" class="font-bold text-white">1</span></label>
+            <div class="w-full">
+                <input type="text" id="guess-input" 
+                       class="w-full p-3 text-white text-lg uppercase rounded-md focus:outline-none text-center"
+                       placeholder="Votre mot ici" 
+                       maxlength="15" />
+            </div>
+            <button onclick="checkGuess()" id="submit-button"
+                    class="mt-4 w-full bg-indigo-600 hover:bg-indigo-700 text-white font-bold py-3 rounded-md transition duration-150 active:scale-[0.98]">
+                Soumettre
+            </button>
+        </div>
+
+        <!-- Affichage du Score et de la Température (Simple) -->
+        <div id="score-display" class="p-4 rounded-md text-center mb-6" style="background-color: #2c2c2c;">
+            <p id="score-value" class="score-value">0</p>
+            <p id="score-text" class="text-lg font-semibold text-gray-300 mt-1">Glacé...</p>
+        </div>
+
+        <!-- Historique des tentatives (Trié) -->
+        <div id="history-container" class="pt-4 border-t border-gray-700">
+            <h3 class="text-gray-300 font-bold mb-3 text-lg">Historique (Trié par Chaleur)</h3>
+            <div id="history-list" class="space-y-2">
+                <p id="no-guesses" class="text-gray-500 text-center italic">Aucune tentative soumise pour l'instant.</p>
+            </div>
+        </div>
+
+    </main>
+
+    <!-- Message Box (Modal) - Simple -->
+    <div id="message-box" class="fixed inset-0 bg-black bg-opacity-80 flex items-center justify-center p-4 z-50 hidden" onclick="hideMessageBox()">
+        <div class="bg-gray-800 text-white p-6 rounded-lg w-full max-w-sm" onclick="event.stopPropagation()">
+            <h2 id="modal-title" class="text-2xl font-bold mb-4 text-center"></h2>
+            <p id="modal-content" class="text-base text-center mb-6"></p>
+            <button onclick="hideMessageBox()" class="w-full bg-indigo-600 hover:bg-indigo-700 text-white font-bold py-2 rounded-md transition">
+                Fermer
+            </button>
+        </div>
+    </div>
+
+    <!-- Message de statut -->
+    <p id="status-message" class="text-gray-500 mt-4 text-sm">Initialisation...</p>
+
+    <script type="module">
+        // Importations Firebase
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+        import { getAuth, signInAnonymously, signInWithCustomToken, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+        import { getFirestore, doc, setDoc, getDoc } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+        import { setLogLevel } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+        // Configuration et Initialisation Firebase
+        setLogLevel('Debug');
+        let db, auth, userId = null;
+        let isAuthReady = false;
+
+        const appId = typeof __app_id !== 'undefined' ? __app_id : 'default-app-id';
+        const firebaseConfig = typeof __firebase_config !== 'undefined' ? JSON.parse(__firebase_config) : {};
+        const initialAuthToken = typeof __initial_auth_token !== 'undefined' ? __initial_auth_token : null;
+
+        if (Object.keys(firebaseConfig).length > 0) {
+            const app = initializeApp(firebaseConfig);
+            db = getFirestore(app);
+            auth = getAuth(app);
+        } else {
+            document.getElementById('status-message').textContent = "Erreur: Configuration Firebase manquante. Le jeu ne sera pas sauvegardé.";
+        }
+
+        /**
+         * Initialisation de l'authentification et de l'utilisateur.
+         */
+        if (auth) {
+            onAuthStateChanged(auth, async (user) => {
+                if (user) {
+                    userId = user.uid;
+                } else {
+                    try {
+                        if (initialAuthToken) {
+                            await signInWithCustomToken(auth, initialAuthToken);
+                            userId = auth.currentUser.uid;
+                        } else {
+                            const anonUser = await signInAnonymously(auth);
+                            userId = anonUser.user.uid;
+                        }
+                    } catch (error) {
+                        console.error("Erreur d'authentification:", error);
+                        userId = localStorage.getItem('guestId') || crypto.randomUUID();
+                        localStorage.setItem('guestId', userId);
+                    }
+                }
+                isAuthReady = true;
+                document.getElementById('status-message').textContent = `Joueur: ${userId.substring(0, 8)}...`;
+                initGame(); // Démarrer le jeu après l'authentification
+            });
+        } else {
+            // Pas de Firebase: utiliser un ID invité local
+            userId = localStorage.getItem('guestId') || crypto.randomUUID();
+            localStorage.setItem('guestId', userId);
+            isAuthReady = true;
+            document.getElementById('status-message').textContent = `Mode Invité (ID: ${userId.substring(0, 8)}...). Sauvegarde désactivée.`;
+            initGame();
+        }
+
+        // --- Logique du Jeu ---
+
+        // Constantes du jeu
+        const EPOCH_DATE = new Date('2024-01-01T00:00:00Z');
+
+        // Liste de mots français de longueur variable
+        const FRENCH_WORDS = [
+            "CHAUD", "FROID", "TIEDE", "GLACE", "CUISINE", "AMOUR", "BLANC", "BRAVO", "FORCE", 
+            "IDEAL", "JOLIE", "MONDE", "PETIT", "ROUTE", "TABLE", "ZENIT", "AVOIR", "DONNE", 
+            "MONTE", "JEU", "MOT", "OUI", "NON", "CHAT", "CHIEN", "LIVRES", "ÉCOLE", "VOITURE",
+            "SOLEIL", "LUNE", "NUIT", "JOUR", "MER", "CŒUR", "ROUGE", "VERT", "BLEU",
+            "GANT", "VILLE", "ARBRE", "PLUIE", "VENT", "FLEUR", "HERBE", "POMME", "JUPE", "MANGER",
+            "COURIR", "SAUTER", "RIRE", "PLEURER"
+        ];
+
+        // État du jeu
+        let secretWord = '';
+        let originalSecretWord = '';
+        let guesses = []; // Tableau de { word: string, score: number }
+        let currentRow = 0;
+        let gameStatus = 'playing';
+        
+        // DOM Elements
+        const guessInput = document.getElementById('guess-input');
+        const attemptsCount = document.getElementById('attempts-count');
+        const historyList = document.getElementById('history-list');
+
+        /**
+         * Détermine le mot secret du jour de manière déterministe.
+         */
+        function getDailyWord() {
+            const today = new Date();
+            today.setUTCHours(0, 0, 0, 0);
+
+            const diffTime = Math.abs(today.getTime() - EPOCH_DATE.getTime());
+            const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
+
+            const wordIndex = diffDays % FRENCH_WORDS.length;
+            
+            originalSecretWord = FRENCH_WORDS[wordIndex];
+            const dailyWord = originalSecretWord.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toUpperCase();
+
+            return dailyWord;
+        }
+
+        /**
+         * Obtient la date du jour au format YYYY-MM-DD
+         */
+        function getTodayDateString() {
+            return new Date().toISOString().slice(0, 10);
+        }
+
+        /**
+         * Obtient la référence du document Firestore pour le jeu du jour.
+         */
+        function getGameDocRef(dateString) {
+            if (!db || !userId) return null;
+            const collectionPath = `artifacts/${appId}/users/${userId}/cemantixSimulation`;
+            return doc(db, collectionPath, dateString);
+        }
+
+        /**
+         * Sauvegarde l'état actuel du jeu dans Firestore.
+         */
+        async function saveGameState() {
+            if (!isAuthReady || !userId || gameStatus === 'loaded') {
+                return;
+            }
+            const dateString = getTodayDateString();
+            const gameData = {
+                secretWord,
+                originalSecretWord,
+                guesses,
+                currentRow,
+                gameStatus,
+                timestamp: new Date()
+            };
+
+            try {
+                const docRef = getGameDocRef(dateString);
+                await setDoc(docRef, gameData, { merge: true });
+            } catch (e) {
+                console.error("Erreur lors de la sauvegarde de l'état du jeu :", e);
+            }
+        }
+
+        /**
+         * SIMULATION: Calcule un score de "proximité sémantique" (0-1000).
+         * @param {string} guess - Le mot deviné (sans accent).
+         * @param {string} target - Le mot secret (sans accent).
+         * @returns {number} Le score simulé (0-1000).
+         */
+        function calculateSemanticScore(guess, target) {
+            if (guess === target) return 1000;
+
+            const targetLength = target.length;
+            const guessLength = guess.length;
+            const comparisonLength = Math.min(guessLength, targetLength);
+            
+            const VOWELS = ['A', 'E', 'I', 'O', 'U', 'Y'];
+            const MAX_CHAR_DIST = 25; 
+            
+            let rawScore = 0;
+            let maxPossibleScore = 0;
+
+            // 1. Proximité de position/caractère
+            for (let i = 0; i < comparisonLength; i++) {
+                const charCodeGuess = guess.charCodeAt(i);
+                const charCodeTarget = target.charCodeAt(i);
+                
+                const dist = Math.abs(charCodeGuess - charCodeTarget);
+                const weight = (charCodeTarget - 64) / 10; 
+
+                const proximity = (MAX_CHAR_DIST - dist) * weight;
+                
+                rawScore += proximity;
+                maxPossibleScore += MAX_CHAR_DIST * weight; 
+            }
+
+            // 2. Proximité des voyelles/consonnes
+            const guessVowels = guess.split('').filter(c => VOWELS.includes(c)).length;
+            const targetVowels = target.split('').filter(c => VOWELS.includes(c)).length;
+            
+            const vowelSimilarityBonus = (targetLength - Math.abs(guessVowels - targetVowels)) * 15;
+            rawScore += vowelSimilarityBonus;
+            maxPossibleScore += targetLength * 15;
+
+            // 3. Pénalité de longueur
+            const lengthDiff = Math.abs(guessLength - targetLength);
+            const lengthPenalty = lengthDiff * 50; 
+            rawScore -= lengthPenalty;
+
+            const totalMax = maxPossibleScore + (targetLength * 15) + (lengthDiff > 0 ? lengthPenalty : 0);
+            
+            let finalScore = Math.floor((rawScore / totalMax) * 999);
+            
+            return Math.min(999, Math.max(0, finalScore));
+        }
+
+
+        /**
+         * Met à jour l'affichage du score actuel et de la température.
+         */
+        function updateScoreDisplay(score) {
+            const scoreValue = document.getElementById('score-value');
+            const scoreText = document.getElementById('score-text');
+            const scoreDisplay = document.getElementById('score-display');
+            
+            scoreValue.textContent = score;
+
+            let text, color;
+            if (score === 1000) {
+                text = "MOT TROUVÉ !";
+                color = '#10b981'; /* Vert */
+            } else if (score >= 900) {
+                text = "Brûlant !";
+                color = '#ef4444'; /* Rouge */
+            } else if (score >= 700) {
+                text = "Très Chaud.";
+                color = '#f97316'; /* Orange */
+            } else if (score >= 500) {
+                text = "Chaud.";
+                color = '#f59e0b'; /* Jaune */
+            } else if (score >= 300) {
+                text = "Tiède.";
+                color = '#3b82f6'; /* Bleu */
+            } else if (score >= 100) {
+                 text = "Froid.";
+                color = '#6366f1'; /* Indigo */
+            } else {
+                text = "Glacé.";
+                color = '#444444'; /* Gris foncé */
+            }
+            scoreText.textContent = text;
+            scoreValue.style.color = color;
+            scoreDisplay.style.borderColor = color;
+            scoreDisplay.style.borderStyle = 'solid';
+            scoreDisplay.style.borderWidth = '1px';
+            scoreDisplay.style.backgroundColor = '#2c2c2c';
+        }
+
+        /**
+         * Met à jour l'affichage de l'historique des tentatives, trié par score.
+         */
+        function updateHistoryDisplay() {
+            historyList.innerHTML = '';
+            
+            if (guesses.length === 0) {
+                historyList.innerHTML = '<p id="no-guesses" class="text-gray-500 text-center italic">Aucune tentative soumise pour l\'instant.</p>';
+                updateScoreDisplay(0);
+                return;
+            }
+
+            const sortedGuesses = [...guesses].sort((a, b) => b.score - a.score);
+
+            sortedGuesses.forEach((attempt, index) => {
+                const guessWord = attempt.word;
+                const score = attempt.score;
+
+                const attemptDiv = document.createElement('div');
+                attemptDiv.className = 'history-item';
+                attemptDiv.innerHTML = `
+                    <div class="flex items-center">
+                        <span class="rank-text mr-3">#${index + 1}</span>
+                        <span class="font-medium text-white uppercase">${guessWord}</span>
+                    </div>
+                    <span class="font-bold text-lg">${score}</span>
+                `;
+
+                historyList.appendChild(attemptDiv);
+            });
+            
+            // Mettre à jour le score affiché avec le meilleur score trouvé
+            const bestScore = sortedGuesses[0].score;
+            updateScoreDisplay(bestScore);
+        }
+
+        /**
+         * Vérifie la tentative soumise.
+         */
+        window.checkGuess = function() {
+            if (gameStatus !== 'playing') return;
+
+            const rawGuess = guessInput.value.trim().toUpperCase();
+            
+            // --- GESTION DU CODE DE TRICHE ---
+            const CHEAT_CODE = '\\_REP!+'; 
+            
+            if (rawGuess === CHEAT_CODE) {
+                // Effacer l'input
+                guessInput.value = '';
+                
+                // Mettre à jour le message de statut pour afficher la réponse (persistant)
+                const statusElement = document.getElementById('status-message');
+                
+                // Retirer les classes de couleur temporaires et appliquer les styles de cheat code
+                statusElement.classList.remove('text-gray-500', 'text-red-400', 'text-sm');
+                statusElement.classList.add('text-yellow-400', 'font-bold', 'text-lg');
+                
+                statusElement.textContent = `Le mot du jour est : ${originalSecretWord}`;
+                
+                // Arrêter la fonction ici pour ne pas traiter comme une devinette normale
+                return; 
+            }
+            // --- FIN GESTION CODE DE TRICHE ---
+
+            if (rawGuess.length === 0) {
+                showMessage("Veuillez entrer un mot valide.", "info");
+                return;
+            }
+            
+            const guess = rawGuess.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toUpperCase();
+            
+            if (guesses.some(g => g.word === rawGuess)) {
+                showMessage(`Vous avez déjà essayé le mot "${rawGuess}".`, "info");
+                return;
+            }
+
+            const score = calculateSemanticScore(guess, secretWord);
+
+            guesses.push({ word: rawGuess, score: score });
+            currentRow++;
+            
+            guessInput.value = '';
+            attemptsCount.textContent = currentRow + 1;
+            
+            updateHistoryDisplay();
+            saveGameState();
+
+            // Vérifier la victoire
+            if (score === 1000) {
+                gameStatus = 'won';
+                saveGameState();
+                document.getElementById('submit-button').disabled = true;
+                setTimeout(() => showMessageBox("VICTOIRE !", `Le mot du jour était : ${originalSecretWord}`), 500);
+            }
+        }
+
+        /**
+         * Gère les événements clavier.
+         */
+        document.addEventListener('keyup', (e) => {
+            if (e.key === 'Enter') {
+                checkGuess();
+            }
+        });
+
+        /**
+         * Affiche un message temporaire.
+         */
+        function showMessage(text, type) {
+            const status = document.getElementById('status-message');
+            // Assure le retour au style initial après le message temporaire
+            const originalText = status.textContent;
+            const originalClasses = status.className;
+
+            status.textContent = text;
+            status.classList.add('text-red-400', 'font-bold');
+            status.classList.remove('text-gray-500'); // S'assurer que la couleur temporaire est visible
+
+            setTimeout(() => {
+                status.textContent = originalText;
+                status.className = originalClasses; // Restaurer toutes les classes initiales
+            }, 2500);
+        }
+
+        /**
+         * Affiche la boîte de message (modale).
+         */
+        function showMessageBox(title, content) {
+            document.getElementById('modal-title').textContent = title;
+            document.getElementById('modal-content').textContent = content;
+            document.getElementById('message-box').classList.remove('hidden');
+        }
+
+        /**
+         * Cache la boîte de message (modale).
+         */
+        window.hideMessageBox = function() {
+            document.getElementById('message-box').classList.add('hidden');
+        }
+
+        /**
+         * Fonction principale d'initialisation du jeu.
+         */
+        async function initGame() {
+            if (!isAuthReady) {
+                return;
+            }
+
+            secretWord = getDailyWord();
+
+            const dateString = getTodayDateString();
+            const docRef = getGameDocRef(dateString);
+
+            // Tente de charger l'état depuis Firestore
+            if (docRef) {
+                const docSnap = await getDoc(docRef);
+                if (docSnap.exists()) {
+                    const data = docSnap.data();
+
+                    if (data.secretWord === secretWord) {
+                        guesses = data.guesses || [];
+                        currentRow = data.currentRow || 0;
+                        gameStatus = data.gameStatus || 'playing';
+                        originalSecretWord = data.originalSecretWord || originalSecretWord; 
+
+                        if (gameStatus !== 'playing') {
+                            document.getElementById('submit-button').disabled = true;
+                            const result = gameStatus === 'won' ? "VICTOIRE !" : "Partie Terminée (gagnée)";
+                            setTimeout(() => showMessageBox(result, `Le mot du jour était : ${originalSecretWord}`), 500);
+                        }
+                    } else {
+                        // Nouveau jour, nouvelle partie.
+                        guesses = [];
+                        currentRow = 0;
+                        gameStatus = 'playing';
+                        saveGameState();
+                    }
+                } else {
+                    // Première partie du jour, initialisation
+                    saveGameState();
+                }
+            }
+
+            // Synchronisation initiale de l'affichage
+            attemptsCount.textContent = currentRow + 1;
+            updateHistoryDisplay();
+        }
+    </script>
+</body>
+</html>
